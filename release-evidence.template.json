@@ -1,0 +1,15 @@
+{
+  "checks": {
+    "windows_ci": {"status": "PENDING", "evidence": ""},
+    "linux_ci": {"status": "PENDING", "evidence": ""},
+    "security_scan": {"status": "PENDING", "evidence": ""},
+    "sbom_review": {"status": "PENDING", "evidence": ""},
+    "windows_signing": {"status": "PENDING", "evidence": ""},
+    "linux_signing": {"status": "PENDING", "evidence": ""},
+    "windows11_manual": {"status": "PENDING", "evidence": ""},
+    "linux_manual": {"status": "PENDING", "evidence": ""},
+    "penetration_test": {"status": "PENDING", "evidence": ""},
+    "forensic_validation": {"status": "PENDING", "evidence": ""},
+    "legal_review": {"status": "PENDING", "evidence": ""}
+  }
+}
