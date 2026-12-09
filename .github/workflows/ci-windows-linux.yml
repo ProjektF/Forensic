@@ -1,0 +1,85 @@
+name: ATWI Secure Core CI
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: atwi-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  validate:
+    name: Tests / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-24.04]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      - name: Install Python dependencies
+        run: python -m pip install -r requirements-ci.txt
+      - name: Generate dependency lockfile if missing (bootstrap only)
+        working-directory: core
+        shell: bash
+        run: |
+          if [ ! -f Cargo.lock ]; then cargo generate-lockfile; fi
+      - name: Rust formatting
+        working-directory: core
+        run: cargo fmt --all -- --check
+      - name: Rust lint
+        working-directory: core
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Rust tests
+        working-directory: core
+        run: cargo test --locked --all-targets
+      - name: Python compile
+        run: python -m compileall -q qt_client tests
+      - name: Python tests
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+      - name: Qt headless smoke
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python tests/qt_smoke.py
+      - name: Build Rust release executable
+        working-directory: core
+        run: cargo build --release --locked
+      - name: Rust/Qt transport integration
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python tests/integration_core.py
+      - name: Package unsigned QA bundle
+        shell: python
+        run: |
+          import pathlib, shutil, zipfile
+          output = pathlib.Path('qa_bundle')
+          output.mkdir(exist_ok=True)
+          suffix = '.exe' if __import__('os').name == 'nt' else ''
+          shutil.copy2(pathlib.Path('core/target/release') / ('atwi-secure-core' + suffix), output)
+          shutil.copy2('qt_client/atwi_secure_qt.py', output)
+          shutil.copy2('qt_client/secure_core_client.py', output)
+          with zipfile.ZipFile('atwi-qa-bundle.zip', 'w', zipfile.ZIP_DEFLATED) as archive:
+              for path in output.iterdir(): archive.write(path, path.name)
+      - name: Upload QA bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: atwi-qa-${{ matrix.os }}
+          path: atwi-qa-bundle.zip
+          if-no-files-found: error
+          retention-days: 14
