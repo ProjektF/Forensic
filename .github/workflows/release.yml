@@ -1,0 +1,84 @@
+name: ATWI Signed Release Candidate
+on:
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: 'Version identifier, e.g. 2.0.0-rc4'
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  release-gate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify release approval evidence
+        run: python scripts/release_gate.py --evidence release-evidence.json --output release-decision.json --stage pre-sign
+      - name: Archive gate decision
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-gate-decision
+          path: release-decision.json
+          if-no-files-found: warn
+  signed-windows:
+    needs: release-gate
+    runs-on: windows-2022
+    environment: production-signing
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build release executable
+        working-directory: core
+        run: cargo build --release --locked
+      - name: Sign Windows executable with configured certificate
+        shell: pwsh
+        env:
+          CERT_THUMBPRINT: ${{ secrets.WINDOWS_CERT_THUMBPRINT }}
+        run: |
+          if (-not $env:CERT_THUMBPRINT) { throw 'Windows signing certificate thumbprint not configured' }
+          $tool = (Get-Command signtool.exe -ErrorAction SilentlyContinue).Source
+          if (-not $tool) { throw 'signtool.exe not found on runner' }
+          $binary = 'core/target/release/atwi-secure-core.exe'
+          & $tool sign /sha1 $env:CERT_THUMBPRINT /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $binary
+          if ($LASTEXITCODE -ne 0) { throw 'Signing failed' }
+          & $tool verify /pa /v $binary
+          if ($LASTEXITCODE -ne 0) { throw 'Signature verification failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: atwi-signed-windows
+          path: core/target/release/atwi-secure-core.exe
+          if-no-files-found: error
+  signed-linux:
+    needs: release-gate
+    runs-on: ubuntu-24.04
+    environment: production-signing
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build release executable
+        working-directory: core
+        run: cargo build --release --locked
+      - name: Sign Linux executable with GPG detached signature
+        shell: bash
+        env:
+          GPG_PRIVATE_KEY_B64: ${{ secrets.LINUX_GPG_PRIVATE_KEY_B64 }}
+          GPG_KEY_FINGERPRINT: ${{ secrets.LINUX_GPG_KEY_FINGERPRINT }}
+        run: |
+          set -euo pipefail
+          test -n "$GPG_PRIVATE_KEY_B64"
+          test -n "$GPG_KEY_FINGERPRINT"
+          export GNUPGHOME="$(mktemp -d)"
+          chmod 700 "$GNUPGHOME"
+          trap 'rm -rf "$GNUPGHOME"' EXIT
+          echo "$GPG_PRIVATE_KEY_B64" | base64 -d | gpg --batch --import
+          gpg --batch --yes --local-user "$GPG_KEY_FINGERPRINT" --detach-sign --armor --output core/target/release/atwi-secure-core.asc core/target/release/atwi-secure-core
+          gpg --verify core/target/release/atwi-secure-core.asc core/target/release/atwi-secure-core
+      - uses: actions/upload-artifact@v4
+        with:
+          name: atwi-signed-linux
+          path: |
+            core/target/release/atwi-secure-core
+            core/target/release/atwi-secure-core.asc
+          if-no-files-found: error
